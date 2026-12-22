@@ -1,0 +1,235 @@
+import Cocoa
+import CoreImage
+
+enum Tool: String, CaseIterable {
+    case arrow
+    case rect
+    case number
+    case blur
+    case text
+
+    var symbol: String {
+        switch self {
+        case .arrow: return "arrow.up.right"
+        case .rect: return "rectangle"
+        case .number: return "1.circle"
+        case .blur: return "eye.slash"
+        case .text: return "textformat"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .arrow: return "Arrow"
+        case .rect: return "Box"
+        case .number: return "Step #"
+        case .blur: return "Redact"
+        case .text: return "Text"
+        }
+    }
+}
+
+struct Annotation {
+    var tool: Tool
+    var start: NSPoint
+    var end: NSPoint
+    var color: NSColor
+    var number: Int?
+    var text: String?
+}
+
+final class CanvasView: NSView {
+    let baseImage: NSImage
+    var annotations: [Annotation] = []
+    private var currentAnnotation: Annotation?
+    var selectedTool: Tool = .arrow
+    var selectedColor: NSColor = NSColor(calibratedRed: 0.96, green: 0.32, blue: 0.36, alpha: 1.0)
+    var nextNumber: Int = 1
+    var addStudioBackground: Bool = false
+
+    private let ciContext = CIContext()
+    private var blurredImage: NSImage?
+
+    init(image: NSImage) {
+        self.baseImage = image
+        super.init(frame: NSRect(origin: .zero, size: image.size))
+        self.blurredImage = makeBlurredCopy(of: image)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func makeBlurredCopy(of image: NSImage) -> NSImage? {
+        guard let tiff = image.tiffRepresentation,
+              let ci = CIImage(data: tiff) else { return nil }
+        let filter = CIFilter(name: "CIGaussianBlur")
+        filter?.setValue(ci, forKey: kCIInputImageKey)
+        filter?.setValue(18.0, forKey: kCIInputRadiusKey)
+        guard let out = filter?.outputImage?.cropped(to: ci.extent),
+              let cg = ciContext.createCGImage(out, from: ci.extent) else { return nil }
+        return NSImage(cgImage: cg, size: image.size)
+    }
+
+    private func imageRect() -> NSRect {
+        let pad: CGFloat = addStudioBackground ? min(48, bounds.width * 0.06) : 0
+        return bounds.insetBy(dx: pad, dy: pad)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let drawRect = imageRect()
+
+        if addStudioBackground {
+            Theme.makeStudioGradient().draw(in: bounds, angle: 35)
+
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = 26
+            shadow.shadowOffset = NSSize(width: 0, height: -10)
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.42)
+            shadow.set()
+
+            let cardPath = NSBezierPath(roundedRect: drawRect, xRadius: 12, yRadius: 12)
+            NSColor.black.withAlphaComponent(0.2).setFill()
+            cardPath.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            cardPath.addClip()
+            baseImage.draw(in: drawRect)
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.white.withAlphaComponent(0.18).setStroke()
+            cardPath.lineWidth = 1
+            cardPath.stroke()
+        } else {
+            baseImage.draw(in: bounds)
+        }
+
+        let all = annotations + (currentAnnotation.map { [$0] } ?? [])
+        for a in all { drawAnnotation(a, drawRect: drawRect) }
+    }
+
+    private func drawAnnotation(_ a: Annotation, drawRect: NSRect) {
+        a.color.setStroke()
+        a.color.setFill()
+
+        switch a.tool {
+        case .rect:
+            let r = rectFromPoints(a.start, a.end)
+            let p = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
+            p.lineWidth = 3.5
+            p.stroke()
+
+        case .blur:
+            let r = rectFromPoints(a.start, a.end)
+            let clip = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
+            NSGraphicsContext.saveGraphicsState()
+            clip.addClip()
+            if let blurred = blurredImage {
+                blurred.draw(in: drawRect)
+            } else {
+                NSColor.black.withAlphaComponent(0.75).setFill()
+                r.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.white.withAlphaComponent(0.22).setStroke()
+            clip.lineWidth = 1
+            clip.stroke()
+
+        case .arrow:
+            let path = NSBezierPath()
+            path.lineWidth = 4
+            path.lineCapStyle = .round
+            path.move(to: a.start)
+            path.line(to: a.end)
+            path.stroke()
+
+            let angle = atan2(a.end.y - a.start.y, a.end.x - a.start.x)
+            let headLen: CGFloat = 15
+            let head = NSBezierPath()
+            head.move(to: a.end)
+            head.line(to: NSPoint(x: a.end.x - headLen * cos(angle - .pi / 6), y: a.end.y - headLen * sin(angle - .pi / 6)))
+            head.line(to: NSPoint(x: a.end.x - headLen * cos(angle + .pi / 6), y: a.end.y - headLen * sin(angle + .pi / 6)))
+            head.close()
+            head.fill()
+
+        case .number:
+            let d: CGFloat = 28
+            let circle = NSRect(x: a.start.x - d / 2, y: a.start.y - d / 2, width: d, height: d)
+            let p = NSBezierPath(ovalIn: circle)
+            p.fill()
+            NSColor.white.withAlphaComponent(0.55).setStroke()
+            p.lineWidth = 1.5
+            p.stroke()
+
+            let str = "\(a.number ?? 1)"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 14, weight: .bold),
+                .foregroundColor: NSColor.white
+            ]
+            let size = str.size(withAttributes: attrs)
+            str.draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attrs)
+
+        case .text:
+            let str = a.text ?? ""
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: a.color
+            ]
+            let size = str.size(withAttributes: attrs)
+            let pill = NSRect(x: a.start.x - 6, y: a.start.y - 3, width: size.width + 12, height: size.height + 6)
+            NSColor.black.withAlphaComponent(0.45).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).fill()
+            str.draw(at: a.start, withAttributes: attrs)
+        }
+    }
+
+    private func rectFromPoints(_ p1: NSPoint, _ p2: NSPoint) -> NSRect {
+        NSRect(x: min(p1.x, p2.x), y: min(p1.y, p2.y), width: abs(p1.x - p2.x), height: abs(p1.y - p2.y))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if selectedTool == .number {
+            annotations.append(Annotation(tool: .number, start: p, end: p, color: selectedColor, number: nextNumber, text: nil))
+            nextNumber += 1
+            needsDisplay = true
+        } else if selectedTool == .text {
+            let alert = NSAlert()
+            alert.messageText = "Add Label"
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+            field.placeholderString = "Type note…"
+            alert.accessoryView = field
+            alert.addButton(withTitle: "Add")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn && !field.stringValue.isEmpty {
+                annotations.append(Annotation(tool: .text, start: p, end: p, color: .white, number: nil, text: field.stringValue))
+                needsDisplay = true
+            }
+        } else {
+            currentAnnotation = Annotation(tool: selectedTool, start: p, end: p, color: selectedColor, number: nil, text: nil)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard currentAnnotation != nil else { return }
+        currentAnnotation?.end = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let a = currentAnnotation {
+            annotations.append(a)
+            currentAnnotation = nil
+            needsDisplay = true
+        }
+    }
+
+    func renderedImage() -> NSImage {
+        let img = NSImage(size: bounds.size)
+        img.lockFocus()
+        draw(bounds)
+        img.unlockFocus()
+        return img
+    }
+}

@@ -1,0 +1,12 @@
+build/
+*.dSYM/
+
+.DS_Store
+AppleDouble
+._*
+
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
