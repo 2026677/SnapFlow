@@ -189,11 +189,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             history = Array(history.prefix(limit))
         }
 
+        let outputSettings = OutputSettings()
         let autoCopy = UserDefaults.standard.object(forKey: "autoCopyToClipboard") as? Bool ?? true
-        if autoCopy {
+        if outputSettings.saveMode.includesClipboard && autoCopy {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.writeObjects([img])
+        }
+        if outputSettings.saveMode.includesDisk {
+            do {
+                try outputSettings.save(img)
+            } catch {
+                showAlert(title: "Couldn't Save Capture", message: error.localizedDescription)
+            }
         }
 
         let showOverlay = UserDefaults.standard.object(forKey: "showOverlayAfterCapture") as? Bool ?? true

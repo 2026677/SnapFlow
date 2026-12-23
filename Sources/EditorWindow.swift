@@ -71,7 +71,7 @@ final class EditorWindow: NSWindow {
 
         let undoBtn = NSButton(title: "Undo", target: self, action: #selector(undo))
         undoBtn.bezelStyle = .rounded
-        let saveBtn = NSButton(title: "Save PNG", target: self, action: #selector(saveOut))
+        let saveBtn = NSButton(title: "Save Image", target: self, action: #selector(saveOut))
         saveBtn.bezelStyle = .rounded
         let copyBtn = NSButton(title: "Copy Image", target: self, action: #selector(copyOut))
         copyBtn.bezelStyle = .rounded
@@ -119,14 +119,18 @@ final class EditorWindow: NSWindow {
     }
 
     @objc private func saveOut() {
+        let outputSettings = OutputSettings()
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "SnapFlow-\(Int(Date().timeIntervalSince1970)).png"
-        if panel.runModal() == .OK, let url = panel.url,
-           let tiff = canvas.renderedImage().tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: url)
+        panel.allowedContentTypes = [outputSettings.imageFormat.contentType]
+        panel.directoryURL = outputSettings.folderURL
+        panel.nameFieldStringValue = outputSettings.suggestedFilename()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            try outputSettings.encodedData(for: canvas.renderedImage()).write(to: url, options: .atomic)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
         }
     }
 }
