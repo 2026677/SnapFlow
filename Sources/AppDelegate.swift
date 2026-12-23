@@ -178,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         task.waitUntilExit()
         guard task.terminationStatus == 0, let img = NSImage(contentsOfFile: tmp) else { return nil }
         try? FileManager.default.removeItem(atPath: tmp)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "snapflow_lastCaptureSuccess")
+        NotificationCenter.default.post(name: NSNotification.Name("SnapFlowScreenCaptureSucceeded"), object: nil)
         playSystemScreenshotSound()
         return img
     }

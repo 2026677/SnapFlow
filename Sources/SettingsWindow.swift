@@ -188,6 +188,7 @@ enum FilenameDeduplicator {
 
 final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     private static let defaultFilenamePattern = "{app} - {time}, {date}"
+    private static let lastCaptureSuccessKey = "snapflow_lastCaptureSuccess"
 
     private enum Tab: Int, CaseIterable {
         case general = 0
@@ -256,6 +257,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     private var cards: [NSVisualEffectView] = []
     private let contentContainer = NSView()
     private var isUpdatingDockPolicy = false
+    private var activationObserver: NSObjectProtocol?
+    private var captureSuccessObserver: NSObjectProtocol?
 
     // General
     private var appearancePopup: NSPopUpButton!
@@ -263,6 +266,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     private var launchAtLoginSwitch: NSControl!
     private var autoCopySwitch: NSControl!
     private var launchAtLoginStatus: NSTextField!
+    private var openLoginItemsButton: NSButton!
 
     // Shortcuts
     private var shortcutSwitch: NSControl!
@@ -313,6 +317,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     private var screenRecStatus: NSTextField!
     private var accessibilityStatus: NSTextField!
     private var maintenanceStatus: NSTextField!
+    private var bundlePathLabel: NSTextField!
 
     private let paletteColors: [(String, NSColor)] = [
         ("red", .systemRed),
@@ -359,6 +364,32 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         applyGlassTheme(mode)
         selectTab(.general)
         center()
+
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: self,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshPermissionStatuses()
+            self?.syncLaunchAtLoginUI()
+        }
+
+        captureSuccessObserver = NotificationCenter.default.addObserver(
+            forName: NSNotification.Name("SnapFlowScreenCaptureSucceeded"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshPermissionStatuses()
+        }
+    }
+
+    deinit {
+        if let obs = activationObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = captureSuccessObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -517,6 +548,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         }
         if tab == .permissions {
             refreshPermissionStatuses()
+        } else if tab == .general {
+            syncLaunchAtLoginUI()
         }
     }
 
@@ -598,6 +631,92 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
+    // MARK: - LaunchAgent Fallback
+
+    private var loginAgentBundleID: String {
+        Bundle.main.bundleIdentifier ?? "com.snapflow.app"
+    }
+
+    private var loginAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(loginAgentBundleID).login.plist")
+    }
+
+    private func isLoginAgentInstalled() -> Bool {
+        FileManager.default.fileExists(atPath: loginAgentURL.path)
+    }
+
+    @discardableResult
+    private func setLoginAgentEnabled(_ enabled: Bool) -> Error? {
+        let fm = FileManager.default
+        let url = loginAgentURL
+
+        if !enabled {
+            let unload = Process()
+            unload.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            unload.arguments = ["unload", url.path]
+            try? unload.run()
+            unload.waitUntilExit()
+            try? fm.removeItem(at: url)
+            return nil
+        }
+
+        guard let execPath = Bundle.main.executablePath else {
+            return NSError(domain: "SnapFlow", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing executable path."])
+        }
+
+        do {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "Label": "\(loginAgentBundleID).login",
+                "ProgramArguments": [execPath],
+                "RunAtLoad": true
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: url, options: .atomic)
+
+            let load = Process()
+            load.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            load.arguments = ["load", "-w", url.path]
+            try load.run()
+            load.waitUntilExit()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private func syncLaunchAtLoginUI() {
+        if #available(macOS 13.0, *) {
+            let status = SMAppService.mainApp.status
+            let agentActive = isLoginAgentInstalled()
+            setSwitch(launchAtLoginSwitch, on: status == .enabled || agentActive)
+            if status == .requiresApproval {
+                launchAtLoginStatus.stringValue = "Requires approval in System Settings > Login Items."
+                openLoginItemsButton.isHidden = false
+            } else if agentActive {
+                launchAtLoginStatus.stringValue = "Enabled via user LaunchAgent (local build fallback)."
+                openLoginItemsButton.isHidden = true
+            } else {
+                launchAtLoginStatus.stringValue = ""
+                openLoginItemsButton.isHidden = true
+            }
+        } else {
+            let agentActive = isLoginAgentInstalled() || UserDefaults.standard.bool(forKey: "launchAtLogin")
+            setSwitch(launchAtLoginSwitch, on: agentActive)
+            launchAtLoginStatus.stringValue = agentActive ? "Enabled via user LaunchAgent." : ""
+            openLoginItemsButton.isHidden = true
+        }
+    }
+
+    @objc private func openLoginItemsSettings() {
+        if #available(macOS 13.0, *) {
+            SMAppService.openSystemSettingsLoginItems()
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     // MARK: - General
 
     private func buildGeneralPane() {
@@ -658,8 +777,16 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         launchAtLoginStatus = NSTextField(labelWithString: "")
         launchAtLoginStatus.font = .systemFont(ofSize: 11)
         launchAtLoginStatus.textColor = .secondaryLabelColor
-        launchAtLoginStatus.frame = NSRect(x: 18, y: 94, width: 340, height: 15)
+        launchAtLoginStatus.lineBreakMode = .byTruncatingMiddle
+        launchAtLoginStatus.frame = NSRect(x: 18, y: 94, width: card.bounds.width - 220, height: 15)
         card.addSubview(launchAtLoginStatus)
+
+        openLoginItemsButton = NSButton(title: "Open Login Items…", target: self, action: #selector(openLoginItemsSettings))
+        openLoginItemsButton.bezelStyle = .rounded
+        openLoginItemsButton.font = .systemFont(ofSize: 11)
+        openLoginItemsButton.frame = NSRect(x: card.bounds.width - 178, y: 88, width: 132, height: 22)
+        openLoginItemsButton.isHidden = true
+        card.addSubview(openLoginItemsButton)
 
         launchAtLoginSwitch = makeSwitch(action: #selector(launchAtLoginChanged))
         placeSwitch(launchAtLoginSwitch, in: card, centerY: 116)
@@ -946,7 +1073,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         }
         card.addSubview(filenamePatternField)
 
-        // Draggable pills (no raw {} required)
         let pills: [(String, String)] = [
             ("Date", "{date}"),
             ("Time", "{time}"),
@@ -1384,7 +1510,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
 
         screenRecStatus = NSTextField(labelWithString: "Checking…")
         screenRecStatus.font = .systemFont(ofSize: 12, weight: .medium)
-        screenRecStatus.frame = NSRect(x: 18, y: 80, width: 240, height: 16)
+        screenRecStatus.frame = NSRect(x: 18, y: 80, width: 320, height: 16)
         permCard.addSubview(screenRecStatus)
 
         let srBtn = NSButton(title: "Open Settings…", target: self, action: #selector(openScreenRecordingSettings))
@@ -1425,18 +1551,43 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         maintenanceStatus.frame = NSRect(x: 32, y: h - 338, width: w - 64, height: 18)
         pane.addSubview(maintenanceStatus)
 
+        bundlePathLabel = NSTextField(labelWithString: "")
+        bundlePathLabel.font = .systemFont(ofSize: 11)
+        bundlePathLabel.textColor = .tertiaryLabelColor
+        bundlePathLabel.lineBreakMode = .byTruncatingMiddle
+        bundlePathLabel.frame = NSRect(x: 32, y: h - 364, width: w - 64, height: 16)
+        pane.addSubview(bundlePathLabel)
+
         contentContainer.addSubview(pane)
         panes[.permissions] = pane
     }
 
+    private func hasVerifiedCapturePermission() -> Bool {
+        if CGPreflightScreenCaptureAccess() {
+            return true
+        }
+        let lastSuccess = UserDefaults.standard.double(forKey: Self.lastCaptureSuccessKey)
+        return lastSuccess > 0
+    }
+
     private func refreshPermissionStatuses() {
-        let hasScreenRec = CGPreflightScreenCaptureAccess()
-        screenRecStatus.stringValue = hasScreenRec ? "✓ Granted" : "⚠︎ Permission needed"
-        screenRecStatus.textColor = hasScreenRec ? .systemGreen : .systemOrange
+        let hasScreenRec = hasVerifiedCapturePermission()
+        if CGPreflightScreenCaptureAccess() {
+            screenRecStatus.stringValue = "✓ Granted"
+            screenRecStatus.textColor = .systemGreen
+        } else if hasScreenRec {
+            screenRecStatus.stringValue = "✓ Granted (verified by capture)"
+            screenRecStatus.textColor = .systemGreen
+        } else {
+            screenRecStatus.stringValue = "⚠︎ Permission needed"
+            screenRecStatus.textColor = .systemOrange
+        }
 
         let hasAX = AXIsProcessTrusted()
         accessibilityStatus.stringValue = hasAX ? "✓ Granted" : "○ Optional (recommended)"
         accessibilityStatus.textColor = hasAX ? .systemGreen : .secondaryLabelColor
+
+        bundlePathLabel?.stringValue = "Bundle: \(Bundle.main.bundlePath)"
     }
 
     @objc private func openScreenRecordingSettings() {
@@ -1510,7 +1661,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
             "pinScaleIndex",
             "accurateOCR",
             "ocrLanguageIndex",
-            "ocrBehaviorIndex"
+            "ocrBehaviorIndex",
+            Self.lastCaptureSuccessKey
         ]
         for key in explicitKeys {
             ud.removeObject(forKey: key)
@@ -1527,6 +1679,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         if #available(macOS 13.0, *) {
             try? SMAppService.mainApp.unregister()
         }
+        _ = setLoginAgentEnabled(false)
 
         ud.synchronize()
         loadPreferences()
@@ -1587,14 +1740,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         let dockMode = ud.string(forKey: "dockVisibilityMode") ?? "settingsOnly"
         dockBehaviorPopup.selectItem(at: dockMode == "menuBarOnly" ? 1 : 0)
 
-        if #available(macOS 13.0, *) {
-            let status = SMAppService.mainApp.status
-            setSwitch(launchAtLoginSwitch, on: status == .enabled)
-            launchAtLoginStatus.stringValue = status == .requiresApproval ? "Requires approval in System Settings > Login Items." : ""
-        } else {
-            setSwitch(launchAtLoginSwitch, on: ud.bool(forKey: "launchAtLogin"))
-            launchAtLoginStatus.stringValue = ""
-        }
+        syncLaunchAtLoginUI()
 
         setSwitch(autoCopySwitch, on: ud.object(forKey: "autoCopyToClipboard") as? Bool ?? true)
         setSwitch(shortcutSwitch, on: ud.object(forKey: "takeOverShortcuts") as? Bool ?? true)
@@ -1672,19 +1818,30 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     @objc private func launchAtLoginChanged() {
         let enabled = isSwitchOn(launchAtLoginSwitch)
         UserDefaults.standard.set(enabled, forKey: "launchAtLogin")
+
         if #available(macOS 13.0, *) {
             do {
                 if enabled {
                     try SMAppService.mainApp.register()
+                    _ = setLoginAgentEnabled(false)
                 } else {
-                    try SMAppService.mainApp.unregister()
+                    try? SMAppService.mainApp.unregister()
+                    _ = setLoginAgentEnabled(false)
                 }
-                let status = SMAppService.mainApp.status
-                launchAtLoginStatus.stringValue = status == .requiresApproval
-                    ? "Requires approval in System Settings > Login Items."
-                    : ""
+                syncLaunchAtLoginUI()
             } catch {
-                launchAtLoginStatus.stringValue = "Could not update login item: \(error.localizedDescription)"
+                if enabled, let fallbackErr = setLoginAgentEnabled(true) {
+                    launchAtLoginStatus.stringValue = "Login item failed: \(fallbackErr.localizedDescription)"
+                    openLoginItemsButton.isHidden = false
+                } else {
+                    syncLaunchAtLoginUI()
+                }
+            }
+        } else {
+            if let err = setLoginAgentEnabled(enabled) {
+                launchAtLoginStatus.stringValue = "Login item failed: \(err.localizedDescription)"
+            } else {
+                launchAtLoginStatus.stringValue = enabled ? "Enabled via user LaunchAgent." : ""
             }
         }
     }
@@ -1736,6 +1893,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         NSApp.setActivationPolicy(dockMode == "menuBarOnly" ? .accessory : .regular)
         applyGlassTheme(Theme.currentAppearanceMode)
         refreshPermissionStatuses()
+        syncLaunchAtLoginUI()
         makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
