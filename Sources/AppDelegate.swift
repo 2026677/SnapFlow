@@ -37,29 +37,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu = NSMenu()
 
-        let fullScreenItem = NSMenuItem(title: "Capture Entire Screen", action: #selector(captureFullScreen), keyEquivalent: "3")
-        fullScreenItem.keyEquivalentModifierMask = [.command, .shift]
+        let fullScreenItem = NSMenuItem(title: "Capture Entire Screen", action: #selector(captureFullScreen), keyEquivalent: "")
         menu.addItem(fullScreenItem)
 
-        let areaItem = NSMenuItem(title: "Capture Area", action: #selector(captureArea), keyEquivalent: "4")
-        areaItem.keyEquivalentModifierMask = [.command, .shift]
+        let areaItem = NSMenuItem(title: "Capture Area", action: #selector(captureArea), keyEquivalent: "")
         menu.addItem(areaItem)
 
-        let ocrItem = NSMenuItem(title: "Capture Text (OCR)", action: #selector(captureOCR), keyEquivalent: "2")
-        ocrItem.keyEquivalentModifierMask = [.command, .shift]
+        let ocrItem = NSMenuItem(title: "Capture Text (OCR)", action: #selector(captureOCR), keyEquivalent: "")
         menu.addItem(ocrItem)
 
-        let scrollItem = NSMenuItem(title: "Capture Scrolling Screenshot", action: #selector(captureScrollingScreenshot), keyEquivalent: "6")
-        scrollItem.keyEquivalentModifierMask = [.command, .shift]
+        let scrollItem = NSMenuItem(title: "Capture Scrolling Screenshot", action: #selector(captureScrollingScreenshot), keyEquivalent: "")
         menu.addItem(scrollItem)
 
-        let qrItem = NSMenuItem(title: "Scan QR Code", action: #selector(scanQRCode), keyEquivalent: "7")
-        qrItem.keyEquivalentModifierMask = [.command, .shift]
+        let qrItem = NSMenuItem(title: "Scan QR Code", action: #selector(scanQRCode), keyEquivalent: "")
         menu.addItem(qrItem)
 
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "Open Editor (Last Capture)", action: #selector(editLast), keyEquivalent: "e")
-        menu.addItem(withTitle: "Pin Last Capture", action: #selector(pinLast), keyEquivalent: "p")
+        menu.addItem(withTitle: "Open Editor (Last Capture)", action: #selector(editLast), keyEquivalent: "")
+        menu.addItem(withTitle: "Pin Last Capture", action: #selector(pinLast), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "Quit SnapFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -154,12 +149,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyShortcutPreference(_ enabled: Bool) {
         if enabled {
-            hotKeys.registerDefaultShortcuts(
-                onFullScreen: { [weak self] in self?.captureFullScreen() },
-                onArea: { [weak self] in self?.captureArea() },
-                onScrollingCapture: { [weak self] in self?.captureScrollingScreenshot() },
-                onScanQR: { [weak self] in self?.scanQRCode() }
-            )
+            hotKeys.registerShortcuts(handlers: [
+                1: { [weak self] in self?.captureFullScreen() },
+                2: { [weak self] in self?.captureArea() },
+                3: { [weak self] in self?.captureOCR() },
+                4: { [weak self] in self?.captureScrollingScreenshot() },
+                5: { [weak self] in self?.scanQRCode() },
+                6: { [weak self] in self?.editLast() },
+                7: { [weak self] in self?.pinLast() }
+            ])
         } else {
             hotKeys.unregisterAll()
         }

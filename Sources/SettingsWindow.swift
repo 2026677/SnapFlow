@@ -236,8 +236,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     private let shortcutSlots: [ShortcutSlot] = [
-        ShortcutSlot(id: "shortcut_fullScreen", title: "Capture Entire Screen", defaultDisplay: "⌘⇧3", defaultKeyCode: 20, defaultModifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
-        ShortcutSlot(id: "shortcut_area", title: "Capture Selected Area", defaultDisplay: "⌘⇧4", defaultKeyCode: 21, defaultModifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+        ShortcutSlot(id: "shortcut_fullScreen", title: "Capture Entire Screen", defaultDisplay: "⌘⌥3", defaultKeyCode: 20, defaultModifiers: NSEvent.ModifierFlags([.command, .option]).rawValue),
+        ShortcutSlot(id: "shortcut_area", title: "Capture Selected Area", defaultDisplay: "⌘⌥4", defaultKeyCode: 21, defaultModifiers: NSEvent.ModifierFlags([.command, .option]).rawValue),
         ShortcutSlot(id: "shortcut_ocr", title: "Capture Text (OCR)", defaultDisplay: "⌘⇧2", defaultKeyCode: 19, defaultModifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
         ShortcutSlot(id: "shortcut_scroll", title: "Capture Scrolling Screenshot", defaultDisplay: "⌘⇧6", defaultKeyCode: 22, defaultModifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
         ShortcutSlot(id: "shortcut_qr", title: "Scan QR Code", defaultDisplay: "⌘⇧7", defaultKeyCode: 26, defaultModifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
@@ -819,7 +819,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         let toggleCard = makeCard(frame: NSRect(x: 32, y: h - 160, width: w - 64, height: 62))
         pane.addSubview(toggleCard)
 
-        let toggleLbl = NSTextField(labelWithString: "Take over default macOS screenshot shortcuts (⌘⇧3 / ⌘⇧4)")
+        let toggleLbl = NSTextField(labelWithString: "Enable global shortcuts")
         toggleLbl.font = .systemFont(ofSize: 13.5, weight: .medium)
         toggleLbl.frame = NSRect(x: 18, y: 21, width: toggleCard.bounds.width - 108, height: 20)
         toggleCard.addSubview(toggleLbl)
@@ -931,8 +931,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTextFieldDelegate {
         for slot in shortcutSlots {
             let display = ud.string(forKey: "\(slot.id)_display") ?? slot.defaultDisplay
             shortcutButtons[slot.id]?.title = display
-            let isSystemConflict = (display == "⌘⇧3" || display == "⌘⇧4")
-            conflictLabels[slot.id]?.stringValue = (isSystemConflict && hijackOn) ? "⚠︎ Override active" : ""
+            let isSystemConflict = ["⌘⇧3", "⌘⇧4", "⌘⇧5", "⌘⇧6"].contains(display)
+            conflictLabels[slot.id]?.stringValue = (isSystemConflict && hijackOn) ? "⚠︎ macOS may reserve" : ""
         }
     }
 
