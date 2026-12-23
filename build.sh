@@ -15,6 +15,7 @@ echo "▸ Compiling ${APP_NAME}..."
 swiftc -O \
   Sources/Theme.swift \
   Sources/HotKeyManager.swift \
+  Sources/OutputSettings.swift \
   Sources/SettingsWindow.swift \
   Sources/CanvasView.swift \
   Sources/EditorWindow.swift \
@@ -26,6 +27,8 @@ swiftc -O \
   -framework Carbon \
   -framework Vision \
   -framework CoreImage \
+  -framework ImageIO \
+  -framework UniformTypeIdentifiers \
   -framework ServiceManagement \
   -framework ApplicationServices \
   -o "${MACOS}/${APP_NAME}"
