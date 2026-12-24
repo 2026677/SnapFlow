@@ -186,16 +186,38 @@ enum AnnotationIntegrityTests {
 
         let blurCanvas = CanvasView(image: sourceImage)
         blurCanvas.addStudioBackground = true
-        blurCanvas.annotations = [
-            Annotation(
-                tool: .blur,
-                start: NSPoint(x: 100, y: 180),
-                end: NSPoint(x: 130, y: 220),
-                color: .red,
-                number: nil,
-                text: nil
-            )
-        ]
+        blurCanvas.selectedTool = .blur
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: sourceSize),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        blurCanvas.frame = window.contentView!.bounds
+        window.contentView!.addSubview(blurCanvas)
+
+        let imageRect = blurCanvas.bounds.insetBy(dx: 36, dy: 36)
+        let start = mapImagePoint(
+            NSPoint(x: 100, y: 180),
+            sourceSize: sourceSize,
+            destination: imageRect
+        )
+        let end = mapImagePoint(
+            NSPoint(x: 130, y: 220),
+            sourceSize: sourceSize,
+            destination: imageRect
+        )
+        let mouseDown = makeMouseEvent(.leftMouseDown, at: start, in: window)
+        let mouseDragged = makeMouseEvent(.leftMouseDragged, at: end, in: window)
+        let mouseUp = makeMouseEvent(.leftMouseUp, at: end, in: window)
+        blurCanvas.mouseDown(with: mouseDown)
+        blurCanvas.mouseDragged(with: mouseDragged)
+        blurCanvas.mouseUp(with: mouseUp)
+        precondition(
+            blurCanvas.annotations.last?.start == NSPoint(x: 100, y: 180) &&
+                blurCanvas.annotations.last?.end == NSPoint(x: 130, y: 220),
+            "Mouse input on a padded background should map back to source-image coordinates."
+        )
         let blurred = try blurCanvas.renderedImage()
         let blurredRep = blurred.representations.compactMap { $0 as? NSBitmapImageRep }.max {
             $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh
@@ -207,5 +229,23 @@ enum AnnotationIntegrityTests {
             abs(coveredPixel - 0.5) < abs(sourcePixel - 0.5),
             "The blur should soften private image content after the background inset."
         )
+    }
+
+    private static func makeMouseEvent(
+        _ type: NSEvent.EventType,
+        at point: NSPoint,
+        in window: NSWindow
+    ) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type,
+            location: point,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )!
     }
 }

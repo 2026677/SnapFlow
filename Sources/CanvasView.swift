@@ -163,6 +163,14 @@ final class CanvasView: NSView {
         return canvasBounds.insetBy(dx: pad, dy: pad)
     }
 
+    private func imagePoint(fromCanvasPoint point: NSPoint) -> NSPoint {
+        let rect = imageRect(in: bounds)
+        return NSPoint(
+            x: (point.x - rect.minX) * baseImage.size.width / rect.width,
+            y: (point.y - rect.minY) * baseImage.size.height / rect.height
+        )
+    }
+
     private var backdropGradient: NSGradient {
         let colors: [NSColor]
         switch backdropPreset {
@@ -347,7 +355,7 @@ final class CanvasView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
+        let p = imagePoint(fromCanvasPoint: convert(event.locationInWindow, from: nil))
         if selectedTool == .number {
             annotations.append(Annotation(tool: .number, start: p, end: p, color: selectedColor, number: nextNumber, text: nil))
             nextNumber += 1
@@ -371,7 +379,7 @@ final class CanvasView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard currentAnnotation != nil else { return }
-        currentAnnotation?.end = convert(event.locationInWindow, from: nil)
+        currentAnnotation?.end = imagePoint(fromCanvasPoint: convert(event.locationInWindow, from: nil))
         needsDisplay = true
     }
 
