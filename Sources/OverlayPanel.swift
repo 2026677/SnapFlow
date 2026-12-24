@@ -8,6 +8,7 @@ final class OverlayPanel: NSPanel {
 
     init(
         image: NSImage,
+        dismissTimeout: TimeInterval,
         onAnnotate: @escaping (NSImage) -> Void,
         onPin: @escaping (NSImage) -> Void,
         onOCR: @escaping (NSImage) -> Void
@@ -62,8 +63,10 @@ final class OverlayPanel: NSPanel {
         row.addArrangedSubview(closeBtn)
         glass.addSubview(row)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
-            self?.close()
+        if dismissTimeout > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + dismissTimeout) { [weak self] in
+                self?.close()
+            }
         }
     }
 
