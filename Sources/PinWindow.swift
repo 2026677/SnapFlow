@@ -3,9 +3,13 @@ import Cocoa
 final class PinWindow: NSWindow {
     init(image: NSImage) {
         let maxW: CGFloat = 460
-        let scale = min(1.0, maxW / max(image.size.width, 1))
-        let w = max(200, image.size.width * scale)
-        let h = max(140, image.size.height * scale)
+        let fitScale = min(1.0, maxW / max(image.size.width, 1))
+        let defaults = UserDefaults.standard
+        let scaleFactors: [CGFloat] = [0.5, 0.75, 1.0, 1.25]
+        let scaleIndex = defaults.object(forKey: "pinScaleIndex") as? Int ?? 2
+        let displayScale = scaleFactors[min(max(scaleIndex, 0), scaleFactors.count - 1)]
+        let w = max(200, image.size.width * fitScale) * displayScale
+        let h = max(140, image.size.height * fitScale) * displayScale
 
         super.init(
             contentRect: NSRect(x: 160, y: 180, width: w + 12, height: h + 32),
@@ -17,7 +21,9 @@ final class PinWindow: NSWindow {
         titleVisibility = .visible
         titlebarAppearsTransparent = true
         isMovableByWindowBackground = true
-        level = .floating
+        let keepsOnTop = defaults.object(forKey: "pinAlwaysOnTop") as? Bool ?? true
+        level = keepsOnTop ? .floating : .normal
+        alphaValue = CGFloat(defaults.object(forKey: "pinOpacity") as? Double ?? 1.0)
         isOpaque = false
         backgroundColor = .clear
         isReleasedWhenClosed = false
