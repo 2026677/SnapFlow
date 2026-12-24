@@ -13,8 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: [
             "takeOverShortcuts": true,
             "polishPlaySound": true,
+            "polishScreenFlash": true,
+            "polishHideDesktopIcons": false,
             "autoCopyToClipboard": true,
             "showOverlayAfterCapture": true,
+            "overlayDismissTimeout": 10,
             "accurateOCR": true,
             "historyLimit": 20,
             "defaultToolIndex": 0,
@@ -170,6 +173,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runScreenCapture(arguments: [String]) -> NSImage? {
+        let shouldHideDesktopIcons = UserDefaults.standard.bool(forKey: "polishHideDesktopIcons")
+        let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+        let shouldRestoreFinder = shouldHideDesktopIcons && finder?.isHidden == false
+
+        if shouldRestoreFinder, finder?.hide() != true {
+            showAlert(title: "Couldn't Hide Desktop Icons", message: "SnapFlow couldn't temporarily hide Finder before capturing.")
+            return nil
+        }
+        if shouldRestoreFinder {
+            usleep(150_000)
+        }
+        defer {
+            if shouldRestoreFinder, finder?.unhide() != true {
+                showAlert(title: "Couldn't Restore Finder", message: "SnapFlow couldn't make Finder visible again after capturing.")
+            }
+        }
+
         let tmp = "/tmp/snapflow_capture_\(UUID().uuidString).png"
         let task = Process()
         task.launchPath = "/usr/sbin/screencapture"
@@ -214,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if showOverlay {
             let overlay = OverlayPanel(
                 image: img,
+                dismissTimeout: TimeInterval(max(0, UserDefaults.standard.object(forKey: "overlayDismissTimeout") as? Int ?? 10)),
                 onAnnotate: { [weak self] i in self?.openEditor(i) },
                 onPin: { [weak self] i in self?.openPinned(i) },
                 onOCR: { [weak self] i in self?.performOCR(on: i) }
@@ -223,18 +244,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func showCaptureFlash() {
+        guard UserDefaults.standard.object(forKey: "polishScreenFlash") as? Bool ?? true else { return }
+
+        for screen in NSScreen.screens {
+            let flash = NSWindow(
+                contentRect: screen.frame,
+                styleMask: .borderless,
+                backing: .buffered,
+                defer: false
+            )
+            flash.backgroundColor = .white
+            flash.isOpaque = false
+            flash.alphaValue = 0.22
+            flash.ignoresMouseEvents = true
+            flash.level = .screenSaver
+            flash.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            flash.orderFrontRegardless()
+
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.24
+                flash.animator().alphaValue = 0
+            } completionHandler: {
+                flash.close()
+            }
+        }
+    }
+
     @objc func captureFullScreen() {
         guard let img = runScreenCapture(arguments: ["-x"]) else { return }
+        showCaptureFlash()
         handleCapturedImage(img)
     }
 
     @objc func captureArea() {
         guard let img = runScreenCapture(arguments: ["-i", "-x"]) else { return }
+        showCaptureFlash()
         handleCapturedImage(img)
     }
 
     @objc func captureOCR() {
         guard let img = runScreenCapture(arguments: ["-i", "-x"]) else { return }
+        showCaptureFlash()
         performOCR(on: img)
     }
 
@@ -252,11 +303,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let stitched = stitchVertically(images: frames) ?? firstFrame
+        showCaptureFlash()
         handleCapturedImage(stitched)
     }
 
     @objc func scanQRCode() {
         guard let img = runScreenCapture(arguments: ["-i", "-x"]) else { return }
+        showCaptureFlash()
         detectQRCode(in: img)
     }
 
