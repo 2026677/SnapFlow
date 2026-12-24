@@ -57,6 +57,7 @@ final class EditorWindow: NSWindow {
 
         // Canvas container
         canvas.frame = NSRect(x: 16, y: bottomBarH + 8, width: viewSize.width, height: viewSize.height)
+        canvas.bounds = NSRect(origin: .zero, size: image.size)
         canvas.wantsLayer = true
         canvas.layer?.cornerRadius = 10
         canvas.layer?.masksToBounds = true
@@ -106,15 +107,20 @@ final class EditorWindow: NSWindow {
     }
 
     @objc private func undo() {
-        _ = canvas.annotations.popLast()
-        if canvas.nextNumber > 1 { canvas.nextNumber -= 1 }
+        canvas.nextNumber = undoLastAnnotation(from: &canvas.annotations)
         canvas.needsDisplay = true
     }
 
     @objc private func copyOut() {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([canvas.renderedImage()])
+        do {
+            let image = try canvas.renderedImage()
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([image])
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
         close()
     }
 
@@ -127,7 +133,8 @@ final class EditorWindow: NSWindow {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
-            try outputSettings.encodedData(for: canvas.renderedImage()).write(to: url, options: .atomic)
+            let image = try canvas.renderedImage()
+            try outputSettings.encodedData(for: image).write(to: url, options: .atomic)
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()

@@ -38,6 +38,36 @@ struct Annotation {
     var text: String?
 }
 
+func nextAnnotationNumber(in annotations: [Annotation]) -> Int {
+    (annotations.compactMap(\.number).max() ?? 0) + 1
+}
+
+func undoLastAnnotation(from annotations: inout [Annotation]) -> Int {
+    _ = annotations.popLast()
+    return nextAnnotationNumber(in: annotations)
+}
+
+func mapImagePoint(_ point: NSPoint, sourceSize: NSSize, destination: NSRect) -> NSPoint {
+    NSPoint(
+        x: destination.minX + point.x * destination.width / sourceSize.width,
+        y: destination.minY + point.y * destination.height / sourceSize.height
+    )
+}
+
+enum CanvasRenderError: LocalizedError {
+    case sourceImageUnavailable
+    case bitmapCreationFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .sourceImageUnavailable:
+            return "SnapFlow couldn't read the source image at its original resolution."
+        case .bitmapCreationFailed:
+            return "SnapFlow couldn't render the annotated image."
+        }
+    }
+}
+
 struct EditorPreferences {
     let tool: Tool
     let color: NSColor
@@ -98,6 +128,7 @@ final class CanvasView: NSView {
         self.backdropRounded = preferences.roundedCorners
         self.backdropDropShadow = preferences.dropShadow
         super.init(frame: NSRect(origin: .zero, size: image.size))
+        self.bounds = NSRect(origin: .zero, size: image.size)
         self.blurredImage = makeBlurredCopy(of: image)
     }
 
@@ -114,9 +145,22 @@ final class CanvasView: NSView {
         return NSImage(cgImage: cg, size: image.size)
     }
 
-    private func imageRect() -> NSRect {
-        let pad: CGFloat = addStudioBackground || backdropPreset != 0 ? min(48, bounds.width * 0.06) : 0
-        return bounds.insetBy(dx: pad, dy: pad)
+    private func sourceCGImage() -> CGImage? {
+        if let cgImage = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return cgImage
+        }
+        guard let tiff = baseImage.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.cgImage
+    }
+
+    private var backgroundPadding: CGFloat {
+        min(48, baseImage.size.width * 0.06)
+    }
+
+    private func imageRect(in canvasBounds: NSRect) -> NSRect {
+        let pad = addStudioBackground || backdropPreset != 0 ? backgroundPadding : 0
+        return canvasBounds.insetBy(dx: pad, dy: pad)
     }
 
     private var backdropGradient: NSGradient {
@@ -150,10 +194,14 @@ final class CanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let drawRect = imageRect()
+        drawCanvas(in: bounds)
+    }
+
+    private func drawCanvas(in canvasBounds: NSRect) {
+        let drawRect = imageRect(in: canvasBounds)
 
         if addStudioBackground {
-            Theme.makeStudioGradient().draw(in: bounds, angle: 35)
+            Theme.makeStudioGradient().draw(in: canvasBounds, angle: 35)
 
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
@@ -179,10 +227,9 @@ final class CanvasView: NSView {
             cardPath.lineWidth = 1
             cardPath.stroke()
         } else if backdropPreset != 0 {
-            backdropGradient.draw(in: bounds, angle: 35)
+            backdropGradient.draw(in: canvasBounds, angle: 35)
 
-            let inset = min(48, bounds.width * 0.06)
-            let cardRect = bounds.insetBy(dx: inset, dy: inset)
+            let cardRect = drawRect
             let radius: CGFloat = backdropRounded ? 12 : 0
             let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: radius, yRadius: radius)
 
@@ -207,7 +254,7 @@ final class CanvasView: NSView {
             cardPath.lineWidth = 1
             cardPath.stroke()
         } else {
-            baseImage.draw(in: bounds)
+            baseImage.draw(in: canvasBounds)
         }
 
         let all = annotations + (currentAnnotation.map { [$0] } ?? [])
@@ -215,19 +262,25 @@ final class CanvasView: NSView {
     }
 
     private func drawAnnotation(_ a: Annotation, drawRect: NSRect) {
+        let sourceSize = baseImage.size
+        let start = mapImagePoint(a.start, sourceSize: sourceSize, destination: drawRect)
+        let end = mapImagePoint(a.end, sourceSize: sourceSize, destination: drawRect)
+        let scale = min(drawRect.width / sourceSize.width, drawRect.height / sourceSize.height)
+        let scaledStrokeWidth = strokeWidth * scale
+
         a.color.setStroke()
         a.color.setFill()
 
         switch a.tool {
         case .rect:
-            let r = rectFromPoints(a.start, a.end)
-            let p = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
-            p.lineWidth = strokeWidth
+            let r = rectFromPoints(start, end)
+            let p = NSBezierPath(roundedRect: r, xRadius: 4 * scale, yRadius: 4 * scale)
+            p.lineWidth = scaledStrokeWidth
             p.stroke()
 
         case .blur:
-            let r = rectFromPoints(a.start, a.end)
-            let clip = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
+            let r = rectFromPoints(start, end)
+            let clip = NSBezierPath(roundedRect: r, xRadius: 6 * scale, yRadius: 6 * scale)
             NSGraphicsContext.saveGraphicsState()
             clip.addClip()
             if let blurred = blurredImage {
@@ -238,29 +291,29 @@ final class CanvasView: NSView {
             }
             NSGraphicsContext.restoreGraphicsState()
             NSColor.white.withAlphaComponent(0.22).setStroke()
-            clip.lineWidth = max(1, strokeWidth / 2)
+            clip.lineWidth = max(1, scaledStrokeWidth / 2)
             clip.stroke()
 
         case .arrow:
             let path = NSBezierPath()
-            path.lineWidth = strokeWidth
+            path.lineWidth = scaledStrokeWidth
             path.lineCapStyle = .round
-            path.move(to: a.start)
-            path.line(to: a.end)
+            path.move(to: start)
+            path.line(to: end)
             path.stroke()
 
-            let angle = atan2(a.end.y - a.start.y, a.end.x - a.start.x)
-            let headLen: CGFloat = 15
+            let angle = atan2(end.y - start.y, end.x - start.x)
+            let headLen: CGFloat = 15 * scale
             let head = NSBezierPath()
-            head.move(to: a.end)
-            head.line(to: NSPoint(x: a.end.x - headLen * cos(angle - .pi / 6), y: a.end.y - headLen * sin(angle - .pi / 6)))
-            head.line(to: NSPoint(x: a.end.x - headLen * cos(angle + .pi / 6), y: a.end.y - headLen * sin(angle + .pi / 6)))
+            head.move(to: end)
+            head.line(to: NSPoint(x: end.x - headLen * cos(angle - .pi / 6), y: end.y - headLen * sin(angle - .pi / 6)))
+            head.line(to: NSPoint(x: end.x - headLen * cos(angle + .pi / 6), y: end.y - headLen * sin(angle + .pi / 6)))
             head.close()
             head.fill()
 
         case .number:
-            let d: CGFloat = 28
-            let circle = NSRect(x: a.start.x - d / 2, y: a.start.y - d / 2, width: d, height: d)
+            let d: CGFloat = 28 * scale
+            let circle = NSRect(x: start.x - d / 2, y: start.y - d / 2, width: d, height: d)
             let p = NSBezierPath(ovalIn: circle)
             p.fill()
             NSColor.white.withAlphaComponent(0.55).setStroke()
@@ -269,7 +322,7 @@ final class CanvasView: NSView {
 
             let str = "\(a.number ?? 1)"
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 14, weight: .bold),
+                .font: NSFont.systemFont(ofSize: 14 * scale, weight: .bold),
                 .foregroundColor: NSColor.white
             ]
             let size = str.size(withAttributes: attrs)
@@ -278,14 +331,14 @@ final class CanvasView: NSView {
         case .text:
             let str = a.text ?? ""
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+                .font: NSFont.systemFont(ofSize: 17 * scale, weight: .semibold),
                 .foregroundColor: a.color
             ]
             let size = str.size(withAttributes: attrs)
-            let pill = NSRect(x: a.start.x - 6, y: a.start.y - 3, width: size.width + 12, height: size.height + 6)
+            let pill = NSRect(x: start.x - 6 * scale, y: start.y - 3 * scale, width: size.width + 12 * scale, height: size.height + 6 * scale)
             NSColor.black.withAlphaComponent(0.45).setFill()
-            NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).fill()
-            str.draw(at: a.start, withAttributes: attrs)
+            NSBezierPath(roundedRect: pill, xRadius: 6 * scale, yRadius: 6 * scale).fill()
+            str.draw(at: NSPoint(x: start.x, y: start.y), withAttributes: attrs)
         }
     }
 
@@ -330,11 +383,50 @@ final class CanvasView: NSView {
         }
     }
 
-    func renderedImage() -> NSImage {
-        let img = NSImage(size: bounds.size)
-        img.lockFocus()
-        draw(bounds)
-        img.unlockFocus()
+    func renderedImage() throws -> NSImage {
+        guard let sourceCGImage = sourceCGImage() else {
+            throw CanvasRenderError.sourceImageUnavailable
+        }
+
+        let padding = addStudioBackground ? backgroundPadding : 0
+        let outputSize = NSSize(
+            width: baseImage.size.width + padding * 2,
+            height: baseImage.size.height + padding * 2
+        )
+        let scaleX = CGFloat(sourceCGImage.width) / baseImage.size.width
+        let scaleY = CGFloat(sourceCGImage.height) / baseImage.size.height
+        let paddingPixelsX = Int((padding * scaleX).rounded(.up))
+        let paddingPixelsY = Int((padding * scaleY).rounded(.up))
+        let pixelsWide = sourceCGImage.width + paddingPixelsX * 2
+        let pixelsHigh = sourceCGImage.height + paddingPixelsY * 2
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelsWide,
+            pixelsHigh: pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            throw CanvasRenderError.bitmapCreationFailed
+        }
+
+        bitmap.size = outputSize
+        context.imageInterpolation = .high
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.saveGState()
+        context.cgContext.scaleBy(x: CGFloat(pixelsWide) / outputSize.width, y: CGFloat(pixelsHigh) / outputSize.height)
+        drawCanvas(in: NSRect(origin: .zero, size: outputSize))
+        context.cgContext.restoreGState()
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let img = NSImage(size: outputSize)
+        img.addRepresentation(bitmap)
         return img
     }
 }
