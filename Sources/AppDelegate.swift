@@ -290,19 +290,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func captureScrollingScreenshot() {
-        guard let firstFrame = runScreenCapture(arguments: ["-i", "-x"]) else { return }
-        var frames: [NSImage] = [firstFrame]
+        guard let region = ScrollingRegionSelector().selectRegion(),
+              let captureArguments = region.screencaptureArguments(),
+              let firstFrame = runScreenCapture(arguments: captureArguments + ["-x"]),
+              var stitcher = VerticalImageStitcher(firstImage: firstFrame) else {
+            return
+        }
 
         let maxSteps = 8
         for _ in 0..<maxSteps {
             sendScrollDown(deltaY: -420)
             usleep(350_000)
-            guard let nextFrame = runScreenCapture(arguments: ["-x"]) else { break }
-            if imagesAreNearlyEqual(frames.last!, nextFrame) { break }
-            frames.append(nextFrame)
+            guard let nextFrame = runScreenCapture(arguments: captureArguments + ["-x"]),
+                  stitcher.append(nextFrame) else {
+                break
+            }
         }
 
-        let stitched = stitchVertically(images: frames) ?? firstFrame
+        guard let stitched = stitcher.image() else { return }
         showCaptureFlash()
         handleCapturedImage(stitched)
     }
@@ -346,28 +351,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func sendScrollDown(deltaY: Int32) {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: deltaY, wheel2: 0, wheel3: 0)
         event?.post(tap: .cghidEventTap)
-    }
-
-    private func imagesAreNearlyEqual(_ a: NSImage, _ b: NSImage) -> Bool {
-        guard let dataA = a.tiffRepresentation, let dataB = b.tiffRepresentation else { return false }
-        return dataA == dataB
-    }
-
-    private func stitchVertically(images: [NSImage]) -> NSImage? {
-        guard !images.isEmpty else { return nil }
-        let width = images.map(\.size.width).max() ?? 0
-        let totalHeight = images.reduce(0) { $0 + $1.size.height }
-        guard width > 0, totalHeight > 0 else { return nil }
-
-        let output = NSImage(size: NSSize(width: width, height: totalHeight))
-        output.lockFocus()
-        var currentY = totalHeight
-        for img in images {
-            currentY -= img.size.height
-            img.draw(in: NSRect(x: 0, y: currentY, width: img.size.width, height: img.size.height))
-        }
-        output.unlockFocus()
-        return output
     }
 
     private func performOCR(on img: NSImage) {

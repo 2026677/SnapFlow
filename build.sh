@@ -21,6 +21,7 @@ swiftc -O \
   Sources/EditorWindow.swift \
   Sources/OverlayPanel.swift \
   Sources/PinWindow.swift \
+  Sources/ScrollingCapture.swift \
   Sources/AppDelegate.swift \
   Sources/main.swift \
   -framework Cocoa \

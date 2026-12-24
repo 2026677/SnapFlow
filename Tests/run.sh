@@ -9,6 +9,7 @@ swiftc \
   Sources/Theme.swift \
   Sources/CanvasView.swift \
   Sources/OutputSettings.swift \
+  Sources/ScrollingCapture.swift \
   Tests/AnnotationIntegrityTests.swift \
   -framework Cocoa \
   -framework CoreImage \

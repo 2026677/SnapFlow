@@ -6,8 +6,11 @@ enum AnnotationIntegrityTests {
     static func main() throws {
         testImagePointMapping()
         testStepNumberAfterUndo()
+        testQuartzCaptureRectMapping()
+        testOverlappingScrollFrames()
+        testRejectsUnmatchedScrollFrame()
         try testRenderedImageDimensions()
-        print("Annotation integrity checks passed.")
+        print("Regression checks passed.")
     }
 
     private static func testImagePointMapping() {
@@ -30,6 +33,101 @@ enum AnnotationIntegrityTests {
         precondition(undoLastAnnotation(from: &afterBox) == 3, "Undoing a box should preserve the next step number.")
         var afterNumber = [numberOne, numberTwo]
         precondition(undoLastAnnotation(from: &afterNumber) == 2, "Undoing a numbered step should reuse that step number.")
+    }
+
+    private static func testQuartzCaptureRectMapping() {
+        let rect = quartzCaptureRect(
+            selection: CGRect(x: 100, y: 200, width: 300, height: 250),
+            screenFrame: CGRect(x: 0, y: 0, width: 1200, height: 800),
+            displayBounds: CGRect(x: 0, y: 0, width: 1200, height: 800)
+        )
+        precondition(rect == CGRect(x: 100, y: 350, width: 300, height: 250), "Capture coordinates should flip AppKit's vertical axis.")
+
+        let scaledRect = quartzCaptureRect(
+            selection: CGRect(x: 100, y: 200, width: 300, height: 250),
+            screenFrame: CGRect(x: 0, y: 0, width: 1200, height: 800),
+            displayBounds: CGRect(x: -1200, y: -400, width: 2400, height: 1600)
+        )
+        precondition(
+            scaledRect == CGRect(x: -1000, y: 300, width: 600, height: 500),
+            "Capture coordinates should account for display origin and scale."
+        )
+    }
+
+    private static func testOverlappingScrollFrames() {
+        let first = makeScrollTestImage(startingRow: 0)
+        let second = makeScrollTestImage(startingRow: 12)
+        let third = makeScrollTestImage(startingRow: 24)
+        var stitcher = VerticalImageStitcher(firstImage: first)!
+        precondition(stitcher.append(second), "A frame with matching overlap should append.")
+        precondition(stitcher.append(third), "Subsequent overlapping frames should append.")
+
+        let stitched = stitcher.image()!
+        let rep = NSBitmapImageRep(data: stitched.tiffRepresentation!)!
+        let thirdRep = NSBitmapImageRep(data: third.tiffRepresentation!)!
+        let firstRep = NSBitmapImageRep(data: first.tiffRepresentation!)!
+        precondition(rep.pixelsWide == 64 && rep.pixelsHigh == 72, "Only newly scrolled rows should be appended.")
+        precondition(
+            abs(
+                rep.colorAt(x: 10, y: 0)!.usingColorSpace(.deviceRGB)!.redComponent -
+                    thirdRep.colorAt(x: 10, y: 0)!.usingColorSpace(.deviceRGB)!.redComponent
+            ) < 0.01,
+            "The new lower edge should come from the latest frame."
+        )
+        precondition(
+            abs(
+                rep.colorAt(x: 10, y: 71)!.usingColorSpace(.deviceRGB)!.redComponent -
+                    firstRep.colorAt(x: 10, y: 47)!.usingColorSpace(.deviceRGB)!.redComponent
+            ) < 0.01,
+            "The upper edge should remain from the first frame."
+        )
+    }
+
+    private static func testRejectsUnmatchedScrollFrame() {
+        var stitcher = VerticalImageStitcher(firstImage: makeScrollTestImage(startingRow: 0))!
+        precondition(
+            !stitcher.append(makeScrollTestImage(startingRow: 0)),
+            "A repeated frame should stop capture without adding duplicate content."
+        )
+        precondition(
+            !stitcher.append(makeScrollTestImage(startingRow: 100, unrelatedPattern: true)),
+            "Frames without a reliable visual overlap should not be stitched."
+        )
+    }
+
+    private static func makeScrollTestImage(
+        startingRow: Int,
+        unrelatedPattern: Bool = false
+    ) -> NSImage {
+        let width = 64
+        let height = 48
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        for y in 0..<height {
+            let value = rowColor(startingRow + y, unrelatedPattern: unrelatedPattern)
+            let color = NSColor(calibratedRed: value, green: value, blue: value, alpha: 1)
+            for x in 0..<width {
+                rep.setColor(color, atX: x, y: y)
+            }
+        }
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.addRepresentation(rep)
+        return image
+    }
+
+    private static func rowColor(_ row: Int, unrelatedPattern: Bool = false) -> CGFloat {
+        let value = unrelatedPattern ? row * 41 + row * row * 7 : row * 73 + row * row * 19
+        return CGFloat((value % 256 + 256) % 256) / 255
     }
 
     private static func testRenderedImageDimensions() throws {
