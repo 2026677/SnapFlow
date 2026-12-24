@@ -83,7 +83,7 @@ final class EditorWindow: NSWindow {
         root.addSubview(canvas)
         root.addSubview(bottomStack)
 
-        highlightTool(.arrow)
+        highlightTool(canvas.selectedTool)
         center()
     }
 

@@ -38,20 +38,65 @@ struct Annotation {
     var text: String?
 }
 
+struct EditorPreferences {
+    let tool: Tool
+    let color: NSColor
+    let strokeWidth: CGFloat
+    let backdropPreset: Int
+    let roundedCorners: Bool
+    let dropShadow: Bool
+
+    init(userDefaults: UserDefaults = .standard) {
+        let toolIndex = max(0, min(3, userDefaults.object(forKey: "defaultToolIndex") as? Int ?? 0))
+        tool = [Tool.arrow, .rect, .blur, .text][toolIndex]
+
+        let colorName = userDefaults.string(forKey: "defaultAnnotationColor") ?? "red"
+        switch colorName {
+        case "orange": color = .systemOrange
+        case "yellow": color = .systemYellow
+        case "green": color = .systemGreen
+        case "blue": color = .systemBlue
+        case "purple": color = .systemPurple
+        case "white": color = .white
+        default: color = .systemRed
+        }
+
+        let widthIndex = max(0, min(2, userDefaults.object(forKey: "defaultStrokeIndex") as? Int ?? 1))
+        switch widthIndex {
+        case 0: strokeWidth = 2
+        case 2: strokeWidth = 6
+        default: strokeWidth = 4
+        }
+        backdropPreset = max(0, min(4, userDefaults.object(forKey: "backdropPresetIndex") as? Int ?? 0))
+        roundedCorners = userDefaults.object(forKey: "backdropRounded") as? Bool ?? true
+        dropShadow = userDefaults.object(forKey: "backdropShadow") as? Bool ?? true
+    }
+}
+
 final class CanvasView: NSView {
     let baseImage: NSImage
     var annotations: [Annotation] = []
     private var currentAnnotation: Annotation?
-    var selectedTool: Tool = .arrow
-    var selectedColor: NSColor = NSColor(calibratedRed: 0.96, green: 0.32, blue: 0.36, alpha: 1.0)
+    var selectedTool: Tool
+    var selectedColor: NSColor
+    var strokeWidth: CGFloat
+    var backdropPreset: Int
+    var backdropRounded: Bool
+    var backdropDropShadow: Bool
     var nextNumber: Int = 1
     var addStudioBackground: Bool = false
 
     private let ciContext = CIContext()
     private var blurredImage: NSImage?
 
-    init(image: NSImage) {
+    init(image: NSImage, preferences: EditorPreferences = EditorPreferences()) {
         self.baseImage = image
+        self.selectedTool = preferences.tool
+        self.selectedColor = preferences.color
+        self.strokeWidth = preferences.strokeWidth
+        self.backdropPreset = preferences.backdropPreset
+        self.backdropRounded = preferences.roundedCorners
+        self.backdropDropShadow = preferences.dropShadow
         super.init(frame: NSRect(origin: .zero, size: image.size))
         self.blurredImage = makeBlurredCopy(of: image)
     }
@@ -70,8 +115,37 @@ final class CanvasView: NSView {
     }
 
     private func imageRect() -> NSRect {
-        let pad: CGFloat = addStudioBackground ? min(48, bounds.width * 0.06) : 0
+        let pad: CGFloat = addStudioBackground || backdropPreset != 0 ? min(48, bounds.width * 0.06) : 0
         return bounds.insetBy(dx: pad, dy: pad)
+    }
+
+    private var backdropGradient: NSGradient {
+        let colors: [NSColor]
+        switch backdropPreset {
+        case 1:
+            colors = [
+                NSColor(calibratedRed: 0.89, green: 0.92, blue: 0.99, alpha: 1.0),
+                NSColor.white
+            ]
+        case 2:
+            colors = [
+                NSColor(calibratedRed: 0.10, green: 0.13, blue: 0.22, alpha: 1.0),
+                NSColor(calibratedRed: 0.20, green: 0.23, blue: 0.34, alpha: 1.0)
+            ]
+        case 3:
+            colors = [
+                NSColor(calibratedRed: 0.28, green: 0.70, blue: 0.88, alpha: 1.0),
+                NSColor(calibratedRed: 0.16, green: 0.35, blue: 0.72, alpha: 1.0)
+            ]
+        case 4:
+            colors = [
+                NSColor(calibratedRed: 1.0, green: 0.68, blue: 0.46, alpha: 1.0),
+                NSColor(calibratedRed: 0.82, green: 0.36, blue: 0.68, alpha: 1.0)
+            ]
+        default:
+            colors = [.windowBackgroundColor, .controlBackgroundColor]
+        }
+        return NSGradient(colors: colors) ?? NSGradient(starting: .windowBackgroundColor, ending: .controlBackgroundColor)!
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -83,12 +157,15 @@ final class CanvasView: NSView {
 
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
-            shadow.shadowBlurRadius = 26
-            shadow.shadowOffset = NSSize(width: 0, height: -10)
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.42)
-            shadow.set()
+            if backdropDropShadow {
+                shadow.shadowBlurRadius = 26
+                shadow.shadowOffset = NSSize(width: 0, height: -10)
+                shadow.shadowColor = NSColor.black.withAlphaComponent(0.42)
+                shadow.set()
+            }
 
-            let cardPath = NSBezierPath(roundedRect: drawRect, xRadius: 12, yRadius: 12)
+            let radius: CGFloat = backdropRounded ? 12 : 0
+            let cardPath = NSBezierPath(roundedRect: drawRect, xRadius: radius, yRadius: radius)
             NSColor.black.withAlphaComponent(0.2).setFill()
             cardPath.fill()
             NSGraphicsContext.restoreGraphicsState()
@@ -96,6 +173,34 @@ final class CanvasView: NSView {
             NSGraphicsContext.saveGraphicsState()
             cardPath.addClip()
             baseImage.draw(in: drawRect)
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.white.withAlphaComponent(0.18).setStroke()
+            cardPath.lineWidth = 1
+            cardPath.stroke()
+        } else if backdropPreset != 0 {
+            backdropGradient.draw(in: bounds, angle: 35)
+
+            let inset = min(48, bounds.width * 0.06)
+            let cardRect = bounds.insetBy(dx: inset, dy: inset)
+            let radius: CGFloat = backdropRounded ? 12 : 0
+            let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: radius, yRadius: radius)
+
+            NSGraphicsContext.saveGraphicsState()
+            if backdropDropShadow {
+                let shadow = NSShadow()
+                shadow.shadowBlurRadius = 26
+                shadow.shadowOffset = NSSize(width: 0, height: -10)
+                shadow.shadowColor = NSColor.black.withAlphaComponent(0.42)
+                shadow.set()
+            }
+            NSColor.black.withAlphaComponent(0.2).setFill()
+            cardPath.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            cardPath.addClip()
+            baseImage.draw(in: cardRect)
             NSGraphicsContext.restoreGraphicsState()
 
             NSColor.white.withAlphaComponent(0.18).setStroke()
@@ -117,7 +222,7 @@ final class CanvasView: NSView {
         case .rect:
             let r = rectFromPoints(a.start, a.end)
             let p = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
-            p.lineWidth = 3.5
+            p.lineWidth = strokeWidth
             p.stroke()
 
         case .blur:
@@ -133,12 +238,12 @@ final class CanvasView: NSView {
             }
             NSGraphicsContext.restoreGraphicsState()
             NSColor.white.withAlphaComponent(0.22).setStroke()
-            clip.lineWidth = 1
+            clip.lineWidth = max(1, strokeWidth / 2)
             clip.stroke()
 
         case .arrow:
             let path = NSBezierPath()
-            path.lineWidth = 4
+            path.lineWidth = strokeWidth
             path.lineCapStyle = .round
             path.move(to: a.start)
             path.line(to: a.end)
@@ -203,7 +308,7 @@ final class CanvasView: NSView {
             alert.addButton(withTitle: "Add")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn && !field.stringValue.isEmpty {
-                annotations.append(Annotation(tool: .text, start: p, end: p, color: .white, number: nil, text: field.stringValue))
+                annotations.append(Annotation(tool: .text, start: p, end: p, color: selectedColor, number: nil, text: field.stringValue))
                 needsDisplay = true
             }
         } else {

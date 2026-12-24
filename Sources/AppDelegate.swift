@@ -16,7 +16,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "autoCopyToClipboard": true,
             "showOverlayAfterCapture": true,
             "accurateOCR": true,
-            "historyLimit": 20
+            "historyLimit": 20,
+            "defaultToolIndex": 0,
+            "defaultStrokeIndex": 1,
+            "defaultAnnotationColor": "red",
+            "backdropPresetIndex": 0,
+            "backdropRounded": true,
+            "backdropShadow": true
         ])
         Theme.applyAppearanceMode(Theme.currentAppearanceMode)
 
